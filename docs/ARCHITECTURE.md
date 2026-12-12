@@ -150,6 +150,13 @@ selection under the old mode, close the SSE, clear vehicles/route/stops,
 flip `activeMode`, reload the new mode's selection, then reconnect. Don't
 fan this out to a pub-sub pattern — the strict ordering is the point.
 
+**SSE is reopened by `main.ts`, not just by the browser.** `openConnection()`
+replaces the stream on every return to the foreground (`visibilitychange` →
+visible, `pageshow` persisted), because iOS PWAs resume with a silently dead
+EventSource. It also retries after 5 s when the EventSource reaches `CLOSED`
+(the browser stops retrying after a non-200). The fresh snapshot reconciles
+markers in place via `handleSnapshot`, so no clearing is needed.
+
 **Per-request invalidation.** `route-overlay.ts` and stop-list loading in
 `stops.ts` use generation counters to discard superseded responses.
 Open stop popups use `departure-refresh.ts`: fetch immediately and every

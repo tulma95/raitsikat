@@ -61,22 +61,39 @@ function syncTabUi(): void {
 
 let currentConn: Connection | null = null;
 
+function closeConnection(): void {
+  if (!currentConn) return;
+  // close() fires no events, so the old connection's toast timers would
+  // never be cleared (or hidden) without an explicit dispose.
+  currentConn.disposeToast();
+  currentConn.es.close();
+  currentConn = null;
+}
+
+// (Re)open the stream for the active mode. The fresh snapshot reconciles
+// vehicles in place, so this is safe to call while markers are on the map.
+function openConnection(): void {
+  closeConnection();
+  const conn = connect(activeMode);
+  // EventSource gives up for good when a reconnect gets a non-200 (e.g. a
+  // proxy 502 mid-deploy). Retry ourselves unless this conn was replaced.
+  conn.es.addEventListener("error", () => {
+    if (conn.es.readyState !== EventSource.CLOSED) return;
+    setTimeout(() => { if (currentConn === conn) openConnection(); }, 5_000);
+  });
+  currentConn = conn;
+}
+
 function startForActiveMode(): void {
   reloadForActiveMode();
   initStops();
-  currentConn = connect(activeMode);
+  openConnection();
 }
 
 function switchMode(next: Mode): void {
   if (next === activeMode) return;
-  if (currentConn) {
-    // close() fires no events, so the old connection's toast timers would
-    // never be cleared (or hidden) without an explicit dispose.
-    currentConn.disposeToast();
-    currentConn.es.close();
-    currentConn = null;
-  }
-  saveAndClear();          // persist selection for the OLD mode, drop chips
+  closeConnection();
+  saveAndClear();         // persist selection for the OLD mode, drop chips
   // resetCull() BEFORE clearVehicles(): clearAll() re-arms the cull callback
   // as its last step, so a reset() after it would wipe the freshly-installed
   // onChange and leave culling silently disabled for the rest of the session.
@@ -113,6 +130,16 @@ modeTabsEl.addEventListener("click", (ev) => {
 // Back/forward: follow the URL's mode without a full reload.
 window.addEventListener("popstate", () => {
   switchMode(modeFromPath(location.pathname));
+});
+
+// iOS suspends a backgrounded PWA and kills its socket, but WebKit's
+// EventSource can come back looking open while receiving nothing (and heartbeat
+// comments never reach JS, so we can't detect it). Always reconnect on resume.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") openConnection();
+});
+window.addEventListener("pageshow", (ev) => {
+  if (ev.persisted) openConnection();
 });
 
 // Restore before opening a stream or loading stops, so startup only loads
