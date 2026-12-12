@@ -8,7 +8,7 @@
 
 import L from "leaflet";
 import { map, stopsLayer } from "./map.ts";
-import { formatDeparture } from "./pure.ts";
+import { formatDeparture, visibleDepartures } from "./pure.ts";
 import { activeMode } from "./mode.ts";
 import { t } from "./i18n.ts";
 import type { Mode } from "../../server/types.ts";
@@ -16,10 +16,26 @@ import type { TramStop, Departure } from "./types.ts";
 import { isTramStop, isDeparture } from "./types.ts";
 import { startDepartureRefresh } from "./departure-refresh.ts";
 
-// Hide departures further than this in the future. The popup's row count is
-// bounded server-side (numberOfDepartures: 6 in digitransit-client.ts); the
-// client only narrows by this horizon so the user sees catchable trips.
+// Hide departures further than this in the future, except the first
+// MIN_DEPARTURES. The row count is bounded server-side (numberOfDepartures: 6
+// in digitransit-client.ts).
 const DEPARTURE_HORIZON_MS = 15 * 60_000;
+const MIN_DEPARTURES = 3;
+
+// Canvas hit-testing pads each dot by `tolerance` px, so the 8px stop dots get
+// a finger-sized (~40px) tap target without growing visually.
+const stopRenderer = L.canvas({ pane: "stopsPane", tolerance: 15 });
+
+// Keep auto-panned popups clear of the fixed top bar and the bottom chip tray.
+function popupPadding(): { tl: L.PointTuple; br: L.PointTuple } {
+  const mapRect = map.getContainer().getBoundingClientRect();
+  const top = document.getElementById("topbar")?.getBoundingClientRect();
+  const sheet = document.getElementById("sheet")?.getBoundingClientRect();
+  const overlapsMap = (r: DOMRect) => r.left < mapRect.right && r.right > mapRect.left;
+  const padTop = top && overlapsMap(top) ? top.bottom - mapRect.top : 0;
+  const padBottom = sheet && overlapsMap(sheet) ? mapRect.bottom - sheet.top : 0;
+  return { tl: [10, Math.max(0, padTop) + 10], br: [10, Math.max(0, padBottom) + 10] };
+}
 
 function buildStopPopupRoot(stop: TramStop): HTMLElement {
   const root = document.createElement("div");
@@ -55,12 +71,7 @@ function renderPlaceholder(list: HTMLElement, text: string): void {
 function renderDepartures(list: HTMLElement, departures: Departure[]): void {
   list.replaceChildren();
   const now = Date.now();
-  const visible = (departures ?? []).filter((d) => {
-    const ms = Number(d.departureAt) - now;
-    // Keep "now" and short-future; drop anything past 15 min and anything
-    // already meaningfully in the past (defensive clock-skew window: 30s).
-    return ms >= -30_000 && ms <= DEPARTURE_HORIZON_MS;
-  });
+  const visible = visibleDepartures(departures ?? [], now, DEPARTURE_HORIZON_MS, MIN_DEPARTURES);
   if (visible.length === 0) {
     renderPlaceholder(list, t("noDepartures"));
     return;
@@ -104,6 +115,7 @@ function buildStopMarker(stop: TramStop, mode: Mode): L.CircleMarker {
   const zoom = map.getZoom();
   const marker = L.circleMarker([stop.lat, stop.lon], {
     pane: "stopsPane",
+    renderer: stopRenderer,
     radius: radiusForZoom(zoom),
     weight: weightForZoom(zoom),
     color: "#0d0f12",
@@ -118,13 +130,22 @@ function buildStopMarker(stop: TramStop, mode: Mode): L.CircleMarker {
   };
   marker.on("popupclose remove", disposeRefresh);
 
+  // Registered before bindPopup so it runs before the popup opens and pans.
+  marker.on("click", () => {
+    const popup = marker.getPopup();
+    if (!popup) return;
+    const { tl, br } = popupPadding();
+    popup.options.autoPanPaddingTopLeft = tl;
+    popup.options.autoPanPaddingBottomRight = br;
+  });
+
   marker.bindPopup(
     () => buildStopPopupRoot(stop),
     {
       className: "tram-stop-popup-wrap",
       autoPan: true,
       closeButton: true,
-      maxWidth: 240,
+      maxWidth: 260,
       minWidth: 0,
       // Tip anchors to the marker. Leaflet's default [0, 7] leaves a visible
       // gap between the arrow and the small circleMarker; zero it out.

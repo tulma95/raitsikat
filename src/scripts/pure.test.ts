@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { decodePolyline, formatDeparture, escapeAttr } from "./pure.ts";
+import { decodePolyline, formatDeparture, escapeAttr, visibleDepartures } from "./pure.ts";
 
 describe("decodePolyline", () => {
   it("matches Google's reference fixture", () => {
@@ -26,5 +26,15 @@ describe("formatDeparture", () => {
 describe("escapeAttr", () => {
   it("escapes the five HTML attribute reserved chars", () => {
     assert.equal(escapeAttr(`<>&"'`), "&lt;&gt;&amp;&quot;&#39;");
+  });
+});
+
+describe("visibleDepartures", () => {
+  const at = (min: number) => ({ departureAt: min * 60_000 });
+  it("drops past, keeps within horizon", () => {
+    assert.deepEqual(visibleDepartures([at(-2), at(1), at(5), at(20)], 0, 15 * 60_000, 0), [at(1), at(5)]);
+  });
+  it("always keeps the first minCount upcoming beyond the horizon", () => {
+    assert.deepEqual(visibleDepartures([at(-2), at(18), at(40), at(60)], 0, 15 * 60_000, 2), [at(18), at(40)]);
   });
 });

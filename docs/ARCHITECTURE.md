@@ -128,6 +128,8 @@ output, code-splits it, and injects the module script (no hand-written
 no waterfall to flatten). Leaflet is a normal import (`import L from
 "leaflet"`) bundled in, and `map.ts` does `import "leaflet/dist/leaflet.css"`
 so Astro emits the hashed stylesheet — no `/vendor/leaflet` mount.
+That stylesheet loads *after* `public/style.css`, so overrides of Leaflet
+classes need higher specificity (e.g. `.leaflet-container .leaflet-bottom`).
 `perf.ts` is loaded via dynamic `import()` so Vite splits it into its own
 chunk fetched only on `?perf=1`.
 

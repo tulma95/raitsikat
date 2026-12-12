@@ -78,3 +78,17 @@ export function formatDeparture(
   if (ms < 30_000) return labels.now;
   return labels.inMin.replace("{n}", String(Math.round(ms / 60_000)));
 }
+
+// Departures worth showing in a stop popup: drop the clearly past (30s
+// clock-skew window), keep everything within `horizonMs`, but always keep the
+// first `minCount` upcoming so sparse bus stops don't read "No departures".
+export function visibleDepartures<T extends { departureAt: number }>(
+  departures: T[],
+  now: number,
+  horizonMs: number,
+  minCount: number,
+): T[] {
+  return departures
+    .filter((d) => d.departureAt - now >= -30_000)
+    .filter((d, i) => i < minCount || d.departureAt - now <= horizonMs);
+}
